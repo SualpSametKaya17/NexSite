@@ -1,0 +1,242 @@
+// NexSite - Multi-Tenant Portal Database Schema
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlserver"
+  url      = env("DATABASE_URL")
+}
+
+// Enums
+enum Role {
+  ADMIN
+  KDK
+  OWNER
+}
+
+enum DuesStatus {
+  PENDING
+  PAID
+  OVERDUE
+}
+
+enum RequestStatus {
+  PENDING
+  APPROVED
+  COMPLETED
+  REJECTED
+}
+
+enum ReservationStatus {
+  CONFIRMED
+  CANCELLED
+}
+
+// Models
+model Site {
+  id        String   @id @default(cuid())
+  name      String
+  address   String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  units         Unit[]
+  dues          Dues[]
+  requests      Request[]
+  announcements Announcement[]
+  reservations  Reservation[]
+  ownerships    Ownership[]
+
+  @@map("sites")
+}
+
+model Unit {
+  id      String  @id @default(cuid())
+  siteId  String
+  site    Site    @relation(fields: [siteId], references: [id], onDelete: Cascade)
+
+  block   String?
+  floor   Int?
+  doorNo  String
+  rooms   Int?
+  area    Float?
+
+  ownerships   Ownership[]
+  meters       MeterInfo?
+  dues         Dues[]
+  requests     Request[]
+  reservations Reservation[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([siteId, block, doorNo])
+  @@map("units")
+}
+
+model User {
+  id           String @id @default(cuid())
+  email        String @unique
+  passwordHash String
+  name         String
+  phone        String?
+  role         Role   @default(OWNER)
+
+  ownerships   Ownership[]
+  requests     Request[]
+  reservations Reservation[]
+  auditLogs    AuditLog[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("users")
+}
+
+model Ownership {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  unitId String
+  unit   Unit   @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  siteId String
+  site   Site   @relation(fields: [siteId], references: [id], onDelete: Cascade)
+
+  vehiclePlates String? // JSON array stored as string
+
+  createdAt DateTime @default(now())
+
+  @@unique([userId, unitId])
+  @@index([userId])
+  @@index([siteId])
+  @@map("ownerships")
+}
+
+model MeterInfo {
+  id     String @id @default(cuid())
+  unitId String @unique
+  unit   Unit   @relation(fields: [unitId], references: [id], onDelete: Cascade)
+
+  waterSubNo    String?
+  electricSubNo String?
+  internetSubNo String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("meter_info")
+}
+
+model Dues {
+  id     String     @id @default(cuid())
+  siteId String
+  site   Site       @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  unitId String?
+  unit   Unit?      @relation(fields: [unitId], references: [id], onDelete: SetNull)
+
+  year    Int
+  month   Int? // Null means yearly dues
+  amount  Float
+  dueDate DateTime
+  status  DuesStatus @default(PENDING)
+  paidAt  DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([siteId, status])
+  @@index([unitId])
+  @@map("dues")
+}
+
+model Request {
+  id              String        @id @default(cuid())
+  siteId          String
+  site            Site          @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  unitId          String?
+  unit            Unit?         @relation(fields: [unitId], references: [id], onDelete: SetNull)
+  createdByUserId String
+  createdBy       User          @relation(fields: [createdByUserId], references: [id], onDelete: Cascade)
+
+  category      String
+  preferredDate DateTime?
+  note          String?       @db.NVarChar(Max)
+  status        RequestStatus @default(PENDING)
+  price         Float?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([siteId, status])
+  @@index([createdByUserId])
+  @@map("requests")
+}
+
+model Announcement {
+  id      String @id @default(cuid())
+  siteId  String
+  site    Site   @relation(fields: [siteId], references: [id], onDelete: Cascade)
+
+  title       String
+  content     String   @db.NVarChar(Max)
+  publishedAt DateTime @default(now())
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([siteId])
+  @@map("announcements")
+}
+
+model Reservation {
+  id              String            @id @default(cuid())
+  siteId          String
+  site            Site              @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  unitId          String
+  unit            Unit              @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  createdByUserId String
+  createdBy       User              @relation(fields: [createdByUserId], references: [id], onDelete: Cascade)
+
+  startDate DateTime
+  endDate   DateTime
+  status    ReservationStatus @default(CONFIRMED)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([siteId, startDate, endDate])
+  @@index([unitId])
+  @@map("reservations")
+}
+
+model AuditLog {
+  id       String  @id @default(cuid())
+  userId   String?
+  user     User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  action   String // CREATE, UPDATE, DELETE
+  entity   String // Site, Unit, Dues, etc.
+  entityId String
+  metadata String? @db.NVarChar(Max) // JSON string
+
+  createdAt DateTime @default(now())
+
+  @@index([entity, entityId])
+  @@map("audit_logs")
+}
+
+// ERP Integration - Event Outbox Pattern
+model OutboxEvent {
+  id         String    @id @default(cuid())
+  eventType  String    // DUES_CREATED, REQUEST_COMPLETED, etc.
+  payload    String    @db.NVarChar(Max) // JSON string
+  status     String    @default("PENDING") // PENDING, SENT, FAILED
+  retryCount Int       @default(0)
+
+  createdAt   DateTime  @default(now())
+  processedAt DateTime?
+
+  @@index([status, createdAt])
+  @@map("outbox_events")
+}
